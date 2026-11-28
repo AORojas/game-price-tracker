@@ -46,6 +46,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_SSL: ${{ vars.DB_SSL }}
           REDIS_URL: ${{ secrets.REDIS_URL }}
+          CHEAPSHARK_API_URL: ${{ vars.CHEAPSHARK_API_URL }}
         run: |
           node --input-type=module <<'NODE'
           import { postgresPool } from './dist/config/postgres.js'
