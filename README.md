@@ -19,6 +19,18 @@ hay historial anterior disponible. Para crear la tabla nueva, ejecutá
 Usa `backend/.env.example` y `frontend/.env.example` como referencia. Las claves
 reales deben permanecer en los archivos `.env` locales, que no se versionan.
 
+El backend requiere `CHEAPSHARK_API_URL` en su entorno; la variable contiene la
+URL base pública de la API de CheapShark. Configúrala también en el entorno de
+despliegue. En GitHub Actions puede guardarse como una variable del repositorio
+(`vars.CHEAPSHARK_API_URL`), no como secreto; reserva `secrets` para credenciales
+como PostgreSQL y Redis.
+
+Para conexiones externas a PostgreSQL que requieren TLS, configura `DB_SSL=true`
+en el entorno del proceso. La validación del certificado permanece habilitada.
+En desarrollo local, `DB_SSL=false` (o no definir la variable) mantiene la
+conexión sin TLS. Si el backend o el worker de Render usa la URL externa, configura
+`DB_SSL=true` también en ese servicio.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

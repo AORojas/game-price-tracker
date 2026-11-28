@@ -1,8 +1,13 @@
 import 'dotenv/config'
 
-export const cheapSharkApiUrl =
-  process.env.CHEAPSHARK_API_URL ?? 'https://www.cheapshark.com/api/1.0'
-
-if (!URL.canParse(cheapSharkApiUrl)) {
-  throw new Error('CHEAPSHARK_API_URL must be a valid URL')
+const configuredApiUrl = process.env.CHEAPSHARK_API_URL?.trim()
+if (!configuredApiUrl) {
+  throw new Error('CHEAPSHARK_API_URL must be set in the backend environment')
 }
+
+const parsedApiUrl = new URL(configuredApiUrl)
+if (parsedApiUrl.protocol !== 'https:' && parsedApiUrl.protocol !== 'http:') {
+  throw new Error('CHEAPSHARK_API_URL must use HTTP or HTTPS')
+}
+
+export const cheapSharkApiUrl = configuredApiUrl
