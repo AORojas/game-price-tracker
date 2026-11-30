@@ -13,7 +13,7 @@ import {
 import type { CheapSharkDeal } from '../types/cheapshark.types.js'
 import { normalizeCatalogTitle } from '../utils/catalogTitle.js'
 
-const CATALOG_OFFER_REFRESH_JOB = 'catalog_offer_refresh'
+export const CATALOG_OFFER_REFRESH_JOB = 'catalog_offer_refresh'
 const CATALOG_PG_CACHE_VERSION_KEY = 'catalog:postgres:offers:version'
 const JOB_MAX_ATTEMPTS = 3
 
@@ -496,10 +496,14 @@ async function findCheapSharkGameId(
   return gameIds[0] ?? null
 }
 
-export async function processNextCatalogOfferRefresh(workerId: string) {
+export async function processNextCatalogOfferRefresh(
+  workerId: string,
+  jobIds?: string[],
+) {
   const [job] = await claimJobs({
     jobType: CATALOG_OFFER_REFRESH_JOB,
     workerId,
+    jobIds,
   })
   if (!job) return { status: 'idle' as const }
 

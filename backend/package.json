@@ -9,6 +9,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "start:catalog-worker": "node dist/catalogWorker.js",
+    "ingest:daily": "node dist/scripts/ingestDaily.js",
     "db:migrate": "tsx src/scripts/migrate.ts",
     "db:resolve-alerts": "tsx src/scripts/resolveLegacyAlerts.ts",
     "test:email": "tsx src/scripts/testEmail.ts"

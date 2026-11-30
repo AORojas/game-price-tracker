@@ -45,7 +45,7 @@ import {
   type ExploreStateSnapshot,
 } from '../utils/exploreStateCache'
 
-const CATALOG_PAGE_SIZE = 8
+const CATALOG_PAGE_SIZE = 20
 const SEARCH_PAGE_SIZE = 20
 
 type SortOption = ExploreSortOption
@@ -834,8 +834,9 @@ function Explore() {
                   (entry) =>
                     !currentEntries.some(
                       (currentEntry) =>
-                        normalizeCatalogTitle(currentEntry.metadata.title) ===
-                        normalizeCatalogTitle(entry.metadata.title),
+                          currentEntry.game.id === entry.game.id ||
+                          normalizeCatalogTitle(currentEntry.metadata.title) ===
+                            normalizeCatalogTitle(entry.metadata.title),
                     ),
                 ),
               ],

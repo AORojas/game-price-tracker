@@ -79,9 +79,17 @@ export async function claimJobs(input: {
   workerId: string
   limit?: number
   leaseSeconds?: number
+  jobIds?: string[]
 }): Promise<ClaimedJob[]> {
   assertNonEmpty(input.jobType, 'Job type')
   assertNonEmpty(input.workerId, 'Worker ID')
+
+  if (input.jobIds !== undefined) {
+    if (input.jobIds.length === 0) return []
+    if (input.jobIds.some((jobId) => !/^[1-9]\d*$/.test(jobId))) {
+      throw new Error('Job IDs must be positive integers')
+    }
+  }
 
   const limit = input.limit ?? 1
   const leaseSeconds = input.leaseSeconds ?? 60
@@ -116,8 +124,9 @@ export async function claimJobs(input: {
            updated_at = CURRENT_TIMESTAMP
        WHERE job_type = $1
          AND status = 'running'
-         AND lease_expires_at <= CURRENT_TIMESTAMP`,
-      [input.jobType.trim()],
+         AND lease_expires_at <= CURRENT_TIMESTAMP
+         AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))`,
+      [input.jobType.trim(), input.jobIds ?? null],
     )
     await client.query(
       `UPDATE jobs
@@ -127,8 +136,9 @@ export async function claimJobs(input: {
            updated_at = CURRENT_TIMESTAMP
        WHERE job_type = $1
          AND status = 'pending'
-         AND attempts >= max_attempts`,
-      [input.jobType.trim()],
+         AND attempts >= max_attempts
+         AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))`,
+      [input.jobType.trim(), input.jobIds ?? null],
     )
 
     const result = await client.query<ClaimedJobRow>(
@@ -139,6 +149,7 @@ export async function claimJobs(input: {
            AND status = 'pending'
            AND attempts < max_attempts
            AND next_attempt_at <= CURRENT_TIMESTAMP
+           AND ($5::bigint[] IS NULL OR id = ANY($5::bigint[]))
          ORDER BY next_attempt_at, id
          LIMIT $2
          FOR UPDATE SKIP LOCKED
@@ -154,7 +165,13 @@ export async function claimJobs(input: {
        WHERE job.id = due_jobs.id
        RETURNING job.id::text AS id, job.job_type, job.payload, job.attempts,
                  job.max_attempts, job.lease_expires_at`,
-      [input.jobType.trim(), limit, leaseSeconds, input.workerId.trim()],
+      [
+        input.jobType.trim(),
+        limit,
+        leaseSeconds,
+        input.workerId.trim(),
+        input.jobIds ?? null,
+      ],
     )
     const claimedJobs = result.rows.map((row) => {
       return {

@@ -2,7 +2,7 @@ const configuredPriceConcurrency = Number(
   process.env.CATALOG_PRICE_CONCURRENCY ?? 8,
 )
 const configuredCatalogPageSize = Number(
-  process.env.CATALOG_PAGE_SIZE ?? 8,
+  process.env.CATALOG_PAGE_SIZE ?? 20,
 )
 
 if (
@@ -18,9 +18,9 @@ export const catalogPriceConcurrency = configuredPriceConcurrency
 if (
   !Number.isSafeInteger(configuredCatalogPageSize) ||
   configuredCatalogPageSize < 1 ||
-  configuredCatalogPageSize > 10
+  configuredCatalogPageSize > 20
 ) {
-  throw new Error('CATALOG_PAGE_SIZE must be an integer between 1 and 10')
+  throw new Error('CATALOG_PAGE_SIZE must be an integer between 1 and 20')
 }
 
 export const catalogPageSize = configuredCatalogPageSize

@@ -3,27 +3,40 @@ import { cheapSharkService } from './cheapshark.service.js'
 import { CheapSharkServiceError } from './cheapshark.service.js'
 import { localGameService } from './localGame.service.js'
 import { recordGamePriceObservation } from './gamePriceHistory.service.js'
-import { getPostgresGamePriceComparison } from './postgresCatalog.service.js'
+import {
+  getPostgresGamePriceComparison,
+  searchPostgresGamesByTitle,
+} from './postgresCatalog.service.js'
 import { enqueueCatalogOfferRefreshIfStale } from './catalogIngestion.service.js'
 import type {
   GamePrice,
   GamePriceComparison,
   GameSearchCandidate,
 } from '../types/game.types.js'
+import { deduplicateByGameIdentity } from '../utils/catalogTitle.js'
 
 export class GameService {
   constructor(
     private readonly cheapSharkApi = cheapSharkService,
   ) {}
 
-  async searchGames(title: string): Promise<GameSearchCandidate[]> {
+  async searchGames(
+    title: string,
+    enqueueMissing = true,
+  ): Promise<GameSearchCandidate[]> {
+    const storedGames = await searchPostgresGamesByTitle(title)
+    if (storedGames.length > 0) return storedGames
+
     if (gameMetadataProviderName === 'local') {
-      return localGameService.searchGameCandidates(title)
+      return deduplicateByGameIdentity(
+        await localGameService.searchGameCandidates(title),
+        (game) => game.id,
+        (game) => game.title,
+      )
     }
 
     const results = await this.cheapSharkApi.searchGames(title)
-
-    return results
+    const candidates = results
       .filter((game) => game.cheapestDealID.trim().length > 0)
       .map((game) => {
         const lowestPrice = Number(game.cheapest)
@@ -39,15 +52,37 @@ export class GameService {
           lowestDealId: game.cheapestDealID,
         }
       })
+    const uniqueCandidates = deduplicateByGameIdentity(
+      candidates,
+      (game) => game.id,
+      (game) => game.title,
+    )
+
+    if (enqueueMissing) {
+      await Promise.all(
+        uniqueCandidates.map(async (game) => {
+          try {
+            await enqueueCatalogOfferRefreshIfStale(game.id)
+          } catch (error) {
+            console.error('Failed to enqueue searched game for catalog ingestion', {
+              gameId: game.id,
+              error,
+            })
+          }
+        }),
+      )
+    }
+
+    return uniqueCandidates
   }
 
-  async getExactGameOffers(title: string) {
+  async getExactGameOffers(title: string, enqueueMissing = true) {
     const normalizedTitle = normalizeGameTitle(title)
     if (!normalizedTitle) return null
 
     let searchResults: GameSearchCandidate[]
     try {
-      searchResults = await this.searchGames(title)
+      searchResults = await this.searchGames(title, enqueueMissing)
     } catch (error) {
       if (
         error instanceof CheapSharkServiceError &&
@@ -65,7 +100,7 @@ export class GameService {
 
     for (const candidate of candidates) {
       try {
-        const comparison = await this.getGamePrices(candidate.id)
+        const comparison = await this.getGamePrices(candidate.id, false, enqueueMissing)
         if (normalizeGameTitle(comparison.game.title) !== normalizedTitle) continue
         if (comparison.prices.length > 0) return { game: candidate, comparison }
       } catch (error) {
@@ -83,7 +118,11 @@ export class GameService {
     return null
   }
 
-  async getGamePrices(gameId: string, recordHistory = false): Promise<GamePriceComparison> {
+  async getGamePrices(
+    gameId: string,
+    recordHistory = false,
+    enqueueMissing = true,
+  ): Promise<GamePriceComparison> {
     const normalizedGameId = gameId.trim()
     if (!/^\d+$/.test(normalizedGameId)) {
       throw new CheapSharkServiceError(
@@ -99,8 +138,9 @@ export class GameService {
     const stored = await getPostgresGamePriceComparison(normalizedGameId)
     if (stored) {
       if (
-        stored.offersUpdatedAt === null ||
-        Date.now() - stored.offersUpdatedAt.getTime() > 12 * 60 * 60 * 1000
+        enqueueMissing &&
+        (stored.offersUpdatedAt === null ||
+          Date.now() - stored.offersUpdatedAt.getTime() > 12 * 60 * 60 * 1000)
       ) {
         await this.enqueueOfferRefresh(normalizedGameId)
       }
@@ -110,7 +150,7 @@ export class GameService {
       return stored.comparison
     }
 
-    await this.enqueueOfferRefresh(normalizedGameId)
+    if (enqueueMissing) await this.enqueueOfferRefresh(normalizedGameId)
 
     const [details, stores] = await Promise.all([
       this.cheapSharkApi.getGameDetails(normalizedGameId),

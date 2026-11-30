@@ -12,13 +12,15 @@ import {
 import { gameMetadataService } from './gameMetadataProvider.service.js'
 import { rawgService } from './rawg.service.js'
 import { steamGameMetadataService } from './steam.service.js'
+import { gameService } from './game.service.js'
+import { normalizeCatalogTitle, deduplicateByGameIdentity } from '../utils/catalogTitle.js'
 import {
   getRankedPostgresCatalogEntries,
   getPostgresCatalogEntries,
   type PostgresCatalogEntry,
 } from './postgresCatalog.service.js'
 
-const CATALOG_CACHE_TTL_SECONDS = 5 * 60
+const CATALOG_CACHE_TTL_SECONDS = 20 * 60
 const POSTGRES_CATALOG_CACHE_TTL_SECONDS = 20 * 60
 const POSTGRES_CATALOG_CACHE_VERSION_KEY = 'catalog:postgres:offers:version'
 const MAX_CATALOG_CANDIDATES_PER_REQUEST = 30
@@ -99,12 +101,7 @@ function isCachedCatalogMetadata(value: unknown): value is CachedCatalogMetadata
 }
 
 function normalizeTitle(title: string) {
-  return title
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
+  return normalizeCatalogTitle(title)
 }
 
 function matchesAnyPlatform(
@@ -176,7 +173,7 @@ function createCatalogCacheKey(
       (first, second) => first - second,
     ),
   }
-  return `catalog:metadata:v4:${JSON.stringify({
+  return `catalog:metadata:v5:${JSON.stringify({
     provider: gameMetadataProviderName,
     ordering,
     page,
@@ -301,7 +298,9 @@ async function getCatalogMetadata(
   limit: number,
   filters: CatalogFilters,
 ): Promise<CachedCatalogMetadata> {
-  const cacheKey = createCatalogCacheKey(ordering, page, limit, filters)
+  const cacheVersion =
+    (await redisClient.get(POSTGRES_CATALOG_CACHE_VERSION_KEY)) ?? '0'
+  const cacheKey = `${cacheVersion}:${createCatalogCacheKey(ordering, page, limit, filters)}`
   const inFlight = catalogRequests.get(cacheKey)
   if (inFlight) return inFlight
 
@@ -364,14 +363,16 @@ async function loadGameCatalogFromSources(
   cursor: CatalogCursor,
   filters: CatalogFilters,
   limit = catalogPageSize,
+  initialEntries: PostgresCatalogEntry[] = [],
+  postgresCount = 0,
 ): Promise<GameMetadataCatalog> {
   let page = cursor.page
   let offset = cursor.offset
   let scannedCandidates = 0
   let scannedPages = 0
-  let count = 0
+  let count = postgresCount
   let hasMore = true
-  const results: GameMetadataCatalogEntry[] = []
+  let results: GameMetadataCatalogEntry[] = [...initialEntries]
 
   while (
     results.length < limit &&
@@ -384,7 +385,7 @@ async function loadGameCatalogFromSources(
       catalogMetadataPageSize,
       filters,
     )
-    count = catalog.count
+    count = Math.max(count, catalog.count)
     scannedPages += 1
 
     if (offset >= catalog.candidates.length) {
@@ -403,17 +404,44 @@ async function loadGameCatalogFromSources(
       catalog.candidates.length - offset,
       MAX_CATALOG_CANDIDATES_PER_REQUEST - scannedCandidates,
     )
-    const entries = await getPostgresCatalogEntries(
-      catalog.candidates.slice(offset, offset + batchSize),
+    const candidates = catalog.candidates.slice(offset, offset + batchSize)
+    const storedEntries = await getPostgresCatalogEntries(
+      candidates,
       ordering,
       (page - 1) * catalogMetadataPageSize + offset,
       catalog.selectedGenres,
+    )
+    const entries = await Promise.all(
+      candidates.map(async (candidate, index): Promise<PostgresCatalogEntry | null> => {
+        const storedEntry = storedEntries[index]
+        if (storedEntry) return storedEntry
+
+        const exactOffers = await gameService.getExactGameOffers(
+          candidate.metadata.title,
+          false,
+        )
+        if (!exactOffers) return null
+
+        return {
+          ...candidate,
+          pricesStatus: 'ready',
+          priceVerifiedAt: Date.now(),
+          game: exactOffers.game,
+          comparison: exactOffers.comparison,
+        }
+      }),
     )
     scannedCandidates += batchSize
 
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index]
-      if (entry) results.push(entry)
+      if (entry) {
+        results = deduplicateByGameIdentity(
+          [...results, entry],
+          (item) => item.game.id,
+          (item) => item.metadata.title,
+        )
+      }
 
       if (results.length === limit) {
         offset = batchStart + index + 1
@@ -491,7 +519,7 @@ export async function getGameCatalogWithOffers(
 ): Promise<GameMetadataCatalog> {
   const cacheVersion =
     (await redisClient.get(POSTGRES_CATALOG_CACHE_VERSION_KEY)) ?? '0'
-  const cacheKey = `catalog:postgres:offers:v2:${cacheVersion}:${createCatalogCacheKey(
+  const cacheKey = `catalog:postgres:offers:v3:${cacheVersion}:${createCatalogCacheKey(
     ordering,
     cursor.page,
     limit,
@@ -505,7 +533,16 @@ export async function getGameCatalogWithOffers(
     if (cached !== null) {
       try {
         const parsed: unknown = JSON.parse(cached)
-        if (isCachedGameMetadataCatalog(parsed)) return parsed
+          if (isCachedGameMetadataCatalog(parsed)) {
+            return {
+              ...parsed,
+              results: deduplicateByGameIdentity(
+                parsed.results,
+                (entry) => entry.game.id,
+                (entry) => entry.metadata.title,
+              ),
+            }
+          }
       } catch {
         await redisClient.del(cacheKey)
       }
@@ -529,14 +566,21 @@ export async function getGameCatalogWithOffers(
       limit,
       selectedFilterNames,
     )
-    if (catalog.count === 0) {
+    if (catalog.results.length < limit) {
       catalog = await loadGameCatalogFromSources(
         ordering,
         cursor,
         filters,
         limit,
+        catalog.results,
+        catalog.count,
       )
     }
+    catalog.results = deduplicateByGameIdentity(
+      catalog.results,
+      (entry) => entry.game.id,
+      (entry) => entry.metadata.title,
+    )
     await redisClient.setEx(
       cacheKey,
       POSTGRES_CATALOG_CACHE_TTL_SECONDS,

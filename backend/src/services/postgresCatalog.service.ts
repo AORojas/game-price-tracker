@@ -11,7 +11,10 @@ import {
   enqueueCatalogOfferRefreshIfStale,
   type CatalogOfferMetadata,
 } from './catalogIngestion.service.js'
-import { normalizeCatalogTitle } from '../utils/catalogTitle.js'
+import {
+  deduplicateByGameIdentity,
+  normalizeCatalogTitle,
+} from '../utils/catalogTitle.js'
 
 type MetadataProvider = 'steam' | 'rawg' | 'igdb' | 'local'
 
@@ -470,6 +473,7 @@ export async function getPostgresCatalogEntries(
 function createPlatformFilterSql(parameter: '$2' | '$3' | '$4' | '$5') {
   return `(
     cardinality(${parameter}::text[]) = 0
+    OR game.platforms && ${parameter}::text[]
     OR EXISTS (
       SELECT 1
       FROM unnest(game.platforms) AS actual_platform(name)
@@ -647,6 +651,55 @@ export async function getRankedPostgresCatalogEntries(
     ),
     count,
   }
+}
+
+export async function searchPostgresGamesByTitle(title: string): Promise<GameSearchCandidate[]> {
+  const normalizedTitle = normalizeCatalogTitle(title)
+  if (!normalizedTitle) return []
+
+  const result = await postgresPool.query<{
+    cheapshark_game_id: string
+    title: string
+    image_url: string | null
+    price: string
+    deal_id: string
+  }>(
+    `SELECT
+       game.cheapshark_game_id,
+       COALESCE(game.metadata_title, game.title) AS title,
+       COALESCE(game.metadata_image_url, game.image_url, '') AS image_url,
+       offer.price::text AS price,
+       offer.cheapshark_deal_id AS deal_id
+     FROM games AS game
+     JOIN game_offers AS offer
+       ON offer.cheapshark_game_id = game.cheapshark_game_id
+      AND offer.is_active = TRUE
+     WHERE game.normalized_title = $1
+     ORDER BY game.popular_rank NULLS LAST, offer.price ASC, game.cheapshark_game_id
+     LIMIT 20`,
+    [normalizedTitle],
+  )
+
+  const candidates = result.rows.flatMap((row): GameSearchCandidate[] => {
+    const lowestPrice = Number(row.price)
+    if (!Number.isFinite(lowestPrice) || lowestPrice < 0 || !row.deal_id.trim()) {
+      return []
+    }
+
+    return [{
+      id: row.cheapshark_game_id,
+      title: row.title,
+      image: row.image_url ?? '',
+      lowestPrice,
+      lowestDealId: row.deal_id,
+    }]
+  })
+
+  return deduplicateByGameIdentity(
+    candidates,
+    (game) => game.id,
+    (game) => game.title,
+  )
 }
 
 export async function getPostgresGamePriceComparison(
