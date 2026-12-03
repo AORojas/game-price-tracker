@@ -19,8 +19,10 @@ if (configuredSsl !== 'true' && configuredSsl !== 'false') {
   throw new Error('DB_SSL must be either true or false')
 }
 
+const databaseHost = requiredEnvironmentVariable('DB_HOST')
+
 export const postgresPool = new Pool({
-  host: requiredEnvironmentVariable('DB_HOST'),
+  host: databaseHost,
   port: databasePort,
   database: requiredEnvironmentVariable('DB_NAME'),
   user: requiredEnvironmentVariable('DB_USER'),
