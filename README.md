@@ -94,6 +94,10 @@ metadatos y los servicios que vayas a utilizar. Como mínimo, configura:
 - `DB_PASSWORD` si la base de datos lo requiere. Para PostgreSQL local, usa
   `DB_SSL=false`; Redis local puede usar el valor predeterminado
   `redis://localhost:6379`.
+- Para Neon, configura `DB_SSL=true`, conserva en `DB_HOST` el endpoint `-pooler`
+  para la aplicación y define `DB_MIGRATION_HOST` con el endpoint directo (sin
+  `-pooler`) para ejecutar migraciones. En local, puedes dejar
+  `DB_MIGRATION_HOST` sin configurar.
 - `GAME_METADATA_PROVIDER` y las credenciales correspondientes: `IGDB_CLIENT_ID` /
   `IGDB_CLIENT_SECRET`, `RAWG_API_KEY` o, cuando aplique, `STEAMGRIDDB_API_KEY`.
 
