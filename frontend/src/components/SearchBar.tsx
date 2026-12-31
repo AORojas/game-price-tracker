@@ -24,8 +24,8 @@ function SearchBar() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const activity = useUserActivity()
-  const { suggestions, recordSearch, removeLocalSearch } =
-    useSearchSuggestions(activity.searchHistory)
+  const { suggestions, recordSearch, removeGuestSearch } =
+    useSearchSuggestions(activity.searchHistory, Boolean(user))
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const matchingSuggestions = filterSearchSuggestions(suggestions, query)
@@ -76,8 +76,11 @@ function SearchBar() {
 
   async function handleRemoveSuggestion(suggestion: SearchSuggestion) {
     try {
-      if (suggestion.remoteId) await activity.removeSearch(suggestion.remoteId)
-      removeLocalSearch(suggestion.term)
+      if (suggestion.remoteId) {
+        await activity.removeSearch(suggestion.remoteId)
+      } else {
+        removeGuestSearch(suggestion.term)
+      }
     } catch {
       return
     }
@@ -149,6 +152,7 @@ function SearchBar() {
           isRemoveDisabled={activity.loading}
           isOpen={isDropdownVisible}
           items={suggestions}
+          visibleRows={4}
           onRemove={(suggestion) => void handleRemoveSuggestion(suggestion)}
           onSelect={selectSuggestion}
           query={query}

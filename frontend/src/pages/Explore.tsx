@@ -319,8 +319,8 @@ function Explore() {
   const activity = useUserActivity()
   const usdArs = useUsdArsRate()
   const { addSearch, removeSearch } = activity
-  const { suggestions, recordSearch, removeLocalSearch } =
-    useSearchSuggestions(activity.searchHistory)
+  const { suggestions, recordSearch, removeGuestSearch } =
+    useSearchSuggestions(activity.searchHistory, Boolean(user))
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -897,9 +897,7 @@ function Explore() {
 
   useEffect(() => {
     const term = normalizedQuery.trim()
-    if (!term) return
-    recordSearch(term)
-    if (!user || term.length > 200) return
+    if (!term || !user || term.length > 200) return
 
     const normalizedTerm = term.toLocaleLowerCase()
     const latestSavedSearch =
@@ -918,7 +916,7 @@ function Explore() {
     }, 1000)
 
     return () => window.clearTimeout(timeout)
-  }, [activity.searchHistory, addSearch, normalizedQuery, recordSearch, user])
+  }, [activity.searchHistory, addSearch, normalizedQuery, user])
 
   useEffect(() => {
     if (!normalizedQuery) return
@@ -1178,8 +1176,11 @@ function Explore() {
 
   async function handleRemoveSearchSuggestion(suggestion: SearchSuggestion) {
     try {
-      if (suggestion.remoteId) await removeSearch(suggestion.remoteId)
-      removeLocalSearch(suggestion.term)
+      if (suggestion.remoteId) {
+        await removeSearch(suggestion.remoteId)
+      } else {
+        removeGuestSearch(suggestion.term)
+      }
     } catch {
       return
     }
@@ -1583,6 +1584,7 @@ function Explore() {
                 isRemoveDisabled={activity.loading}
                 isOpen={isSearchDropdownVisible}
                 items={suggestions}
+                visibleRows={6}
                 onRemove={(suggestion) => void handleRemoveSearchSuggestion(suggestion)}
                 onSelect={selectSearchSuggestion}
                 query={query}

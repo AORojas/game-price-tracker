@@ -7,6 +7,7 @@ type SearchHistoryDropdownProps = {
   id: string
   isOpen: boolean
   items: SearchSuggestion[]
+  visibleRows: 4 | 6
   query: string
   isRemoveDisabled?: boolean
   onSelect: (term: string) => void
@@ -17,12 +18,14 @@ function SearchHistoryDropdown({
   id,
   isOpen,
   items,
+  visibleRows,
   query,
   isRemoveDisabled = false,
   onSelect,
   onRemove,
 }: SearchHistoryDropdownProps) {
   const matchingItems = filterSearchSuggestions(items, query)
+  const maxHeightClass = visibleRows === 4 ? 'max-h-44' : 'max-h-64'
   if (!isOpen || matchingItems.length === 0) return null
 
   return (
@@ -30,7 +33,7 @@ function SearchHistoryDropdown({
       className="absolute left-0 right-0 top-full z-50 overflow-hidden rounded-b-2xl border border-t-0 border-[var(--color-border)] bg-[var(--color-surface)] text-left text-[var(--color-text)] shadow-xl"
       id={id}
     >
-      <ul className="max-h-72 overflow-y-auto py-2">
+      <ul className={`${maxHeightClass} overflow-y-auto py-2`}>
         {matchingItems.map((suggestion) => (
           <li className="flex items-center gap-2 px-2" key={suggestion.term}>
             <button

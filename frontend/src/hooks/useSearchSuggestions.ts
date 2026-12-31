@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { SearchHistoryEntry } from '../services/userActivityService'
 
-const STORAGE_KEY = 'game-price-tracker-search-history'
 const MAX_SEARCHES = 10
+const EMPTY_TERMS: string[] = []
+
+let guestSearchTerms = EMPTY_TERMS
+const guestSearchListeners = new Set<() => void>()
 
 export type SearchSuggestion = {
   term: string
@@ -33,24 +36,26 @@ function uniqueTerms(terms: string[]) {
   return unique
 }
 
-function readLocalSearches() {
-  if (typeof window === 'undefined') return []
-  const value = window.localStorage.getItem(STORAGE_KEY)
-  if (!value) return []
-
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (!Array.isArray(parsed) || !parsed.every((term) => typeof term === 'string')) {
-      return []
-    }
-    return uniqueTerms(parsed)
-  } catch {
-    return []
-  }
+function subscribeToGuestSearches(listener: () => void) {
+  guestSearchListeners.add(listener)
+  return () => guestSearchListeners.delete(listener)
 }
 
-function writeLocalSearches(terms: string[]) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(terms))
+function getGuestSearches() {
+  return guestSearchTerms
+}
+
+function updateGuestSearches(terms: string[]) {
+  const nextTerms = uniqueTerms(terms)
+  if (
+    nextTerms.length === guestSearchTerms.length &&
+    nextTerms.every((term, index) => term === guestSearchTerms[index])
+  ) {
+    return
+  }
+
+  guestSearchTerms = nextTerms
+  for (const listener of guestSearchListeners) listener()
 }
 
 export function filterSearchSuggestions(
@@ -68,81 +73,52 @@ export function filterSearchSuggestions(
   })
 }
 
-export function useSearchSuggestions(remoteHistory: SearchHistoryEntry[]) {
-  const [localTerms, setLocalTerms] = useState(readLocalSearches)
-  const localTermsRef = useRef(localTerms)
-
-  useEffect(() => {
-    const mergedTerms = uniqueTerms([
-      ...localTerms,
-      ...remoteHistory.map((entry) => entry.search_term),
-    ])
-    if (
-      mergedTerms.length === localTerms.length &&
-      mergedTerms.every((term, index) => term === localTerms[index])
-    ) {
-      return
-    }
-    writeLocalSearches(mergedTerms)
-  }, [localTerms, remoteHistory])
-
-  useEffect(() => {
-    localTermsRef.current = localTerms
-  }, [localTerms])
-
-  useEffect(() => {
-    function syncFromOtherTab(event: StorageEvent) {
-      if (event.key === STORAGE_KEY) {
-        const nextTerms = readLocalSearches()
-        localTermsRef.current = nextTerms
-        setLocalTerms(nextTerms)
-      }
-    }
-
-    window.addEventListener('storage', syncFromOtherTab)
-    return () => window.removeEventListener('storage', syncFromOtherTab)
-  }, [])
-
+export function useSearchSuggestions(
+  remoteHistory: SearchHistoryEntry[],
+  isAuthenticated: boolean,
+) {
+  const guestTerms = useSyncExternalStore(
+    subscribeToGuestSearches,
+    getGuestSearches,
+    () => EMPTY_TERMS,
+  )
   const suggestions = useMemo(() => {
+    if (!isAuthenticated) {
+      return guestTerms.map((term) => ({ term }))
+    }
+
     const remoteByTerm = new Map(
       remoteHistory.map((entry) => [normalizeSearchTerm(entry.search_term), entry]),
     )
-    const merged = uniqueTerms([
-      ...localTerms,
-      ...remoteHistory.map((entry) => entry.search_term),
-    ])
+    const remoteTerms = uniqueTerms(remoteHistory.map((entry) => entry.search_term))
 
-    return merged.map((term) => ({
+    return remoteTerms.map((term) => ({
       term,
       remoteId: remoteByTerm.get(normalizeSearchTerm(term))?.id,
     }))
-  }, [localTerms, remoteHistory])
+  }, [guestTerms, isAuthenticated, remoteHistory])
 
   const recordSearch = useCallback((term: string) => {
+    if (isAuthenticated) return
     const trimmed = term.trim()
     if (!trimmed || trimmed.length > 200) return
-    const currentTerms = localTermsRef.current
     if (
-      currentTerms[0] &&
-      normalizeSearchTerm(currentTerms[0]) === normalizeSearchTerm(trimmed)
+      guestSearchTerms[0] &&
+      normalizeSearchTerm(guestSearchTerms[0]) === normalizeSearchTerm(trimmed)
     ) {
       return
     }
-    const nextTerms = uniqueTerms([trimmed, ...currentTerms])
-    localTermsRef.current = nextTerms
-    writeLocalSearches(nextTerms)
-    setLocalTerms(nextTerms)
-  }, [])
+    updateGuestSearches([trimmed, ...guestSearchTerms])
+  }, [isAuthenticated])
 
-  const removeLocalSearch = useCallback((term: string) => {
+  const removeGuestSearch = useCallback((term: string) => {
+    if (isAuthenticated) return
     const normalizedTerm = normalizeSearchTerm(term)
-    const nextTerms = localTermsRef.current.filter(
+    const nextTerms = guestSearchTerms.filter(
       (item) => normalizeSearchTerm(item) !== normalizedTerm,
     )
-    localTermsRef.current = nextTerms
-    writeLocalSearches(nextTerms)
-    setLocalTerms(nextTerms)
-  }, [])
+    updateGuestSearches(nextTerms)
+  }, [isAuthenticated])
 
-  return { suggestions, recordSearch, removeLocalSearch }
+  return { suggestions, recordSearch, removeGuestSearch }
 }

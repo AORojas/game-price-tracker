@@ -20,13 +20,21 @@ import {
 
 export type NewSavedOffer = Omit<SavedOffer, 'id' | 'created_at'>
 
+type SearchHistoryState = {
+  userId: string
+  entries: SearchHistoryEntry[]
+}
+
+const EMPTY_SEARCH_HISTORY: SearchHistoryEntry[] = []
+
 export function useUserActivity() {
   const { user, isLoading: isAuthLoading } = useAuth()
   const { showToast } = useToast()
   const [favorites, setFavorites] = useState<Favorite[]>([])
   const [alerts, setAlerts] = useState<UserAlert[]>([])
   const [savedOffers, setSavedOffers] = useState<SavedOffer[]>([])
-  const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([])
+  const [searchHistoryState, setSearchHistoryState] =
+    useState<SearchHistoryState | null>(null)
   const [loading, setLoading] = useState(true)
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -34,7 +42,7 @@ export function useUserActivity() {
       setFavorites([])
       setAlerts([])
       setSavedOffers([])
-      setSearchHistory([])
+      setSearchHistoryState(null)
       setLoading(false)
       return
     }
@@ -43,10 +51,11 @@ export function useUserActivity() {
     try {
       const requestSignal = signal ?? new AbortController().signal
       const activity = await getUserActivity(requestSignal)
+      if (requestSignal.aborted) return
       setFavorites(activity.favorites)
       setAlerts(activity.alerts)
       setSavedOffers(activity.savedOffers)
-      setSearchHistory(activity.searchHistory)
+      setSearchHistoryState({ userId: user.id, entries: activity.searchHistory })
     } catch (requestError) {
       if (!signal?.aborted) {
         const message =
@@ -189,26 +198,48 @@ export function useUserActivity() {
     (term: string) =>
       runMutation(async () => {
         const entry = await addSearchRequest(term)
-        setSearchHistory((current) =>
-          [entry, ...current.filter(
-            (item) => item.search_term.toLocaleLowerCase() !== term.trim().toLocaleLowerCase(),
-          )].slice(0, 10),
-        )
+        const userId = user?.id
+        if (userId) {
+          setSearchHistoryState((current) => {
+            const currentEntries = current?.userId === userId ? current.entries : []
+            return {
+              userId,
+              entries: [entry, ...currentEntries.filter(
+                (item) =>
+                  item.search_term.toLocaleLowerCase() !==
+                  term.trim().toLocaleLowerCase(),
+              )].slice(0, 10),
+            }
+          })
+        }
         return entry
       }),
-    [runMutation],
+    [runMutation, user?.id],
   )
 
   const removeSearch = useCallback(
     (searchId: string) =>
       runMutation(async () => {
         await deleteSearchRequest(searchId)
-        setSearchHistory((current) =>
-          current.filter((entry) => entry.id !== searchId),
-        )
+        const userId = user?.id
+        if (userId) {
+          setSearchHistoryState((current) =>
+            current?.userId === userId
+              ? {
+                  ...current,
+                  entries: current.entries.filter((entry) => entry.id !== searchId),
+                }
+              : current,
+          )
+        }
       }),
-    [runMutation],
+    [runMutation, user?.id],
   )
+
+  const searchHistory =
+    user && searchHistoryState?.userId === user.id
+      ? searchHistoryState.entries
+      : EMPTY_SEARCH_HISTORY
 
   return {
     favorites,
